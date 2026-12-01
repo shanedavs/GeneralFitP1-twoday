@@ -202,8 +202,8 @@
 <body>
 <div class="lock" id="lock" hidden>
   <div class="brand">GENERAL <b>FIT</b></div>
-  <div class="lk-hi">Hi KEB</div>
-  <div class="lk-sub">Enter your PIN</div>
+  <div class="lk-hi">Welcome</div>
+  <div class="lk-sub" id="lksub">Enter your PIN</div>
   <div class="dots" id="pindots"><i></i><i></i><i></i><i></i></div>
   <div class="keypad">
     <button class="key" onclick="Pin.press(1)">1</button><button class="key" onclick="Pin.press(2)">2</button><button class="key" onclick="Pin.press(3)">3</button>
@@ -325,22 +325,22 @@ const DAYS = {
 const SHEET_API_URL = 'https://script.google.com/macros/s/AKfycbx-VR-B080boaFXrmjkeOSSuCGmgdfFasMEthAZD2STjTTwIHo8wyf75bZGzAfsHaOV/exec';
 
 // Single-athlete app: name is fixed, so nothing in the link can change it.
-const ATHLETE_ID = 'keb';
-const ATHLETE_NAME = 'KEB';
+// Who is using the app is decided by their PIN, which is checked against the
+// "Users" tab in the Google Sheet. No names or PINs live in this file.
+let SESSION = null;           // {id, name} after a successful PIN
+let ATHLETE_ID = 'guest';
+let ATHLETE_NAME = 'Guest';
 const NO_LINK = false;
-// PIN lock. Only a hash of the PIN is stored here, not the PIN itself.
-const PIN_SALT = 'genfit-keb:';
-const PIN_HASH = '84c88ad72040484833aeb11abdf9564bd498cfa59bd6acdcb7ed646f50bf4da5';
 
 /* ===================== STORAGE (guarded) ===================== */
 const Store=(()=>{let ok=false,mem={};try{const k='__gftest';localStorage.setItem(k,'1');localStorage.removeItem(k);ok=true;}catch(e){}
   return{ok,get(k,d){try{if(ok){const v=localStorage.getItem(k);return v==null?d:JSON.parse(v);}}catch(e){}return (k in mem)?mem[k]:d;},
     set(k,v){try{if(ok){localStorage.setItem(k,JSON.stringify(v));return;}}catch(e){}mem[k]=v;}};})();
 
-let LOGS = Store.get('genfit.logs.v1.'+ATHLETE_ID, {});
-let ALTS = Store.get('genfit.alts.v1.'+ATHLETE_ID, {});
-let NOTES = Store.get('genfit.notes.v1.'+ATHLETE_ID, {});
-let POS = Store.get('genfit.pos.v1.'+ATHLETE_ID, {day:'lift1', week:1});
+let LOGS={}, ALTS={}, NOTES={}, POS={day:'lift1', week:1};
+function loadAthlete(sess){SESSION=sess;ATHLETE_ID=sess.id;ATHLETE_NAME=sess.name;
+  LOGS=Store.get('genfit.logs.v1.'+ATHLETE_ID,{});ALTS=Store.get('genfit.alts.v1.'+ATHLETE_ID,{});
+  NOTES=Store.get('genfit.notes.v1.'+ATHLETE_ID,{});POS=Store.get('genfit.pos.v1.'+ATHLETE_ID,{day:'lift1',week:1});}
 let TAB = 'program';
 const saveLogs=()=>Store.set('genfit.logs.v1.'+ATHLETE_ID,LOGS);
 const saveAlts=()=>Store.set('genfit.alts.v1.'+ATHLETE_ID,ALTS);
@@ -606,6 +606,7 @@ function viewInfo(){
       <h4>Tempo</h4>Tap the Tempo chip for a plain-English breakdown of the 4 digits.
       <h4>Timers</h4>Tap any colored rest pill for a countdown. It buzzes at zero.
     </div>
+    <button class="reset" onclick="logout()">Not ${esc(ATHLETE_NAME)}? Switch user</button>
     <button class="reset" onclick="resetAll()">Erase my saved log on this device</button>
     <div class="foot">${esc(PROGRAM.name)}</div>`;
 }
@@ -641,19 +642,25 @@ const Timer=(()=>{const CIRC=2*Math.PI*88;let total=90,left=90,running=false,tic
   try{const b=new Blob([JSON.stringify(mani)],{type:'application/manifest+json'});const l=document.createElement('link');l.rel='manifest';l.href=URL.createObjectURL(b);document.head.appendChild(l);}catch(e){}})();
 
 /* ===================== PIN GATE ===================== */
-async function sha256(t){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t));
-  return Array.from(new Uint8Array(b)).map(x=>x.toString(16).padStart(2,'0')).join('');}
-const Pin=(()=>{let v='';
+const Pin=(()=>{let v='',busy=false;
   function draw(){document.querySelectorAll('#pindots i').forEach((d,i)=>d.dataset.on=i<v.length?'1':'0');}
-  async function press(n){if(v.length>=4)return;v+=n;draw();buzz(5);
-    if(v.length===4){const ok=(await sha256(PIN_SALT+v))===PIN_HASH;
-      if(ok){Store.set('genfit.unlock.'+ATHLETE_ID,PIN_HASH);setTimeout(unlock,150);}
-      else{const d=$('#pindots');d.classList.add('bad');buzz([30,40,30]);setTimeout(()=>{d.classList.remove('bad');v='';draw();},450);}}}
+  function fail(msg){const d=$('#pindots');d.classList.add('bad');buzz([30,40,30]);$('#lksub').textContent=msg;
+    setTimeout(()=>{d.classList.remove('bad');v='';draw();},450);}
+  async function press(n){if(busy||v.length>=4)return;v+=n;draw();buzz(5);
+    if(v.length<4)return;
+    busy=true;$('#lksub').textContent='Checking\u2026';
+    try{const res=await fetch(`${SHEET_API_URL}?action=login&pin=${encodeURIComponent(v)}`);const d=await res.json();
+      if(d&&d.ok){const sess={id:d.id,name:d.name};Store.set('genfit.session',sess);loadAthlete(sess);setTimeout(unlock,150);}
+      else fail('Wrong PIN \u2014 try again');
+    }catch(e){fail('No connection \u2014 check internet and try again');}
+    busy=false;}
   function del(){v=v.slice(0,-1);draw();}
   document.addEventListener('keydown',e=>{if($('#lock').hidden)return;if(/^[0-9]$/.test(e.key))press(e.key);else if(e.key==='Backspace')del();});
   return{press,del};})();
-function unlock(){$('#lock').hidden=true;render();loadRemote().then(render);}
-if(Store.get('genfit.unlock.'+ATHLETE_ID,null)===PIN_HASH){unlock();}else{$('#lock').hidden=false;}
+function unlock(){$('#lock').hidden=true;TAB='program';render();loadRemote().then(render);}
+function logout(){Store.set('genfit.session',null);location.reload();}
+(function boot(){const sess=Store.get('genfit.session',null);
+  if(sess&&sess.id){loadAthlete(sess);unlock();}else{$('#lksub').textContent='Enter your PIN';$('#lock').hidden=false;}})();
 </script>
 </body>
 </html>
