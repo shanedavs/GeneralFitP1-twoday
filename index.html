@@ -181,10 +181,37 @@
   .infobox b{color:var(--ink)} .infobox h4{margin:16px 0 6px;color:var(--ink);font-size:14px} .infobox h4:first-child{margin-top:0}
   .reset{margin-top:14px;width:100%;background:transparent;border:1px solid var(--line2);color:var(--muted);border-radius:10px;padding:11px;font-family:var(--mono);font-size:11.5px;letter-spacing:.06em}
   .foot{text-align:center;color:var(--muted2);font-family:var(--mono);font-size:10.5px;letter-spacing:.1em;margin:26px 0 8px;text-transform:uppercase}
+  .lock{position:fixed;inset:0;z-index:100;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;
+    padding:calc(24px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom))}
+  .lock[hidden]{display:none}
+  .lock .brand{font-size:15px;margin-bottom:26px}
+  .lock .lk-hi{font-size:22px;font-weight:800;margin:0 0 4px}
+  .lock .lk-sub{color:var(--muted);font-size:13px;margin-bottom:24px}
+  .dots{display:flex;gap:16px;margin-bottom:28px}
+  .dots i{width:14px;height:14px;border-radius:50%;border:2px solid var(--line2);display:block;transition:all .12s ease}
+  .dots i[data-on="1"]{background:var(--acc);border-color:var(--acc);box-shadow:0 0 10px var(--acc)}
+  .dots.bad{animation:shake .35s} .dots.bad i{border-color:#F87171}
+  @keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-9px)}75%{transform:translateX(9px)}}
+  .keypad{display:grid;grid-template-columns:repeat(3,76px);gap:14px}
+  .key{height:76px;border-radius:50%;background:var(--panel);border:1px solid var(--line2);font-size:26px;font-weight:600;font-family:var(--mono)}
+  .key:active{background:var(--panel3)}
+  .key.ghost{background:transparent;border-color:transparent;font-size:14px;color:var(--muted)}
   @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
+<div class="lock" id="lock" hidden>
+  <div class="brand">GENERAL <b>FIT</b></div>
+  <div class="lk-hi">Hi KEB</div>
+  <div class="lk-sub">Enter your PIN</div>
+  <div class="dots" id="pindots"><i></i><i></i><i></i><i></i></div>
+  <div class="keypad">
+    <button class="key" onclick="Pin.press(1)">1</button><button class="key" onclick="Pin.press(2)">2</button><button class="key" onclick="Pin.press(3)">3</button>
+    <button class="key" onclick="Pin.press(4)">4</button><button class="key" onclick="Pin.press(5)">5</button><button class="key" onclick="Pin.press(6)">6</button>
+    <button class="key" onclick="Pin.press(7)">7</button><button class="key" onclick="Pin.press(8)">8</button><button class="key" onclick="Pin.press(9)">9</button>
+    <span></span><button class="key" onclick="Pin.press(0)">0</button><button class="key ghost" onclick="Pin.del()">Delete</button>
+  </div>
+</div>
 <header><div class="wrap top">
   <div class="brand">GENERAL <b>FIT</b></div>
   <div class="ctx" id="ctx"></div>
@@ -295,13 +322,15 @@ const DAYS = {
 };
 
 /* ===================== ATHLETE IDENTITY ===================== */
-// Paste this program's own Apps Script web-app URL here. Left blank = logs save on the athlete's phone only.
-const SHEET_API_URL = '';
+const SHEET_API_URL = 'https://script.google.com/macros/s/AKfycbx-VR-B080boaFXrmjkeOSSuCGmgdfFasMEthAZD2STjTTwIHo8wyf75bZGzAfsHaOV/exec';
 
-const _params = new URLSearchParams(location.search);
-const ATHLETE_ID = (_params.get('athlete') || 'guest').toLowerCase().replace(/[^a-z0-9_-]/g,'');
-const ATHLETE_NAME = ATHLETE_ID==='guest' ? 'Guest' : ATHLETE_ID.replace(/[-_]/g,' ').replace(/\b\w/g,c=>c.toUpperCase());
-const NO_LINK = ATHLETE_ID==='guest';
+// Single-athlete app: name is fixed, so nothing in the link can change it.
+const ATHLETE_ID = 'keb';
+const ATHLETE_NAME = 'KEB';
+const NO_LINK = false;
+// PIN lock. Only a hash of the PIN is stored here, not the PIN itself.
+const PIN_SALT = 'genfit-keb:';
+const PIN_HASH = '84c88ad72040484833aeb11abdf9564bd498cfa59bd6acdcb7ed646f50bf4da5';
 
 /* ===================== STORAGE (guarded) ===================== */
 const Store=(()=>{let ok=false,mem={};try{const k='__gftest';localStorage.setItem(k,'1');localStorage.removeItem(k);ok=true;}catch(e){}
@@ -568,7 +597,7 @@ function toggleDone(day,wk,code,i){const arr=cell(day,wk,code);arr[i]=arr[i]||{}
 function viewInfo(){
   $('#view').innerHTML=`<div class="eyebrow" style="margin-top:20px">How this works</div><h1>Info</h1>
     <div class="infobox">
-      <h4>This is your personal link</h4>Everything you log here saves under your name (<b>${esc(ATHLETE_NAME)}</b>) so your coach can see your progress.
+      <h4>This is your personal app</h4>Everything you log here saves under your name (<b>${esc(ATHLETE_NAME)}</b>) so your coach can see your progress.
       <h4>Add to your Home Screen</h4>In Safari, tap <b>Share &rsaquo; Add to Home Screen</b>. Opens full-screen like its own app.
       <h4>Finding a workout</h4>Use the <b>Program</b> tab to pick a phase, then a workout. <b>Today</b> jumps back to whatever you had open last.
       <h4>Weekly progression</h4>Sets and reps step up each week — use the <b>WK</b> pips at the top.
@@ -611,8 +640,20 @@ const Timer=(()=>{const CIRC=2*Math.PI*88;let total=90,left=90,running=false,tic
 (function(){const mani={name:'General Fit Training',short_name:'General Fit',start_url:'.',display:'standalone',background_color:'#0D1117',theme_color:'#0D1117'};
   try{const b=new Blob([JSON.stringify(mani)],{type:'application/manifest+json'});const l=document.createElement('link');l.rel='manifest';l.href=URL.createObjectURL(b);document.head.appendChild(l);}catch(e){}})();
 
-render();
-loadRemote().then(render);
+/* ===================== PIN GATE ===================== */
+async function sha256(t){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t));
+  return Array.from(new Uint8Array(b)).map(x=>x.toString(16).padStart(2,'0')).join('');}
+const Pin=(()=>{let v='';
+  function draw(){document.querySelectorAll('#pindots i').forEach((d,i)=>d.dataset.on=i<v.length?'1':'0');}
+  async function press(n){if(v.length>=4)return;v+=n;draw();buzz(5);
+    if(v.length===4){const ok=(await sha256(PIN_SALT+v))===PIN_HASH;
+      if(ok){Store.set('genfit.unlock.'+ATHLETE_ID,PIN_HASH);setTimeout(unlock,150);}
+      else{const d=$('#pindots');d.classList.add('bad');buzz([30,40,30]);setTimeout(()=>{d.classList.remove('bad');v='';draw();},450);}}}
+  function del(){v=v.slice(0,-1);draw();}
+  document.addEventListener('keydown',e=>{if($('#lock').hidden)return;if(/^[0-9]$/.test(e.key))press(e.key);else if(e.key==='Backspace')del();});
+  return{press,del};})();
+function unlock(){$('#lock').hidden=true;render();loadRemote().then(render);}
+if(Store.get('genfit.unlock.'+ATHLETE_ID,null)===PIN_HASH){unlock();}else{$('#lock').hidden=false;}
 </script>
 </body>
 </html>
